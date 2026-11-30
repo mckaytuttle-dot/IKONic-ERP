@@ -12,7 +12,7 @@ create table if not exists sales_orders(id text primary key, customer_id text re
 create table if not exists sales_lines(id uuid primary key default gen_random_uuid(), order_id text references sales_orders on delete cascade, item_id text references items, qty int not null, unit_price numeric(12,2) not null, unit_cost numeric(12,2) not null, returned_qty int not null default 0);
 create table if not exists purchase_orders(id text primary key, supplier_id text references suppliers, location_id text references locations, status text not null default 'Order Sent', ordered_at timestamptz not null default now(), expected_at date, received_at timestamptz, payment_due date, paid numeric(12,2) not null default 0, total numeric(12,2) not null default 0);
 create table if not exists purchase_lines(id uuid primary key default gen_random_uuid(), po_id text references purchase_orders on delete cascade, item_id text references items, qty_ordered int not null, qty_received int not null default 0, unit_cost numeric(12,2) not null);
-create table if not exists production_orders(id text primary key, item_id text references items, location_id text references locations, qty_started int not null, qty_good int not null default 0, qty_scrap int not null default 0, scrap_reason text, status text not null default 'Planned', started_at timestamptz, finished_at timestamptz, unit_cost numeric(12,2));
+create table if not exists production_orders(id text primary key, item_id text references items, location_id text references locations, qty_started int not null, qty_good int not null default 0, qty_scrap int not null default 0, scrap_reason text, status text not null default 'Planned', started_at timestamptz, finished_at timestamptz, unit_cost numeric(12,2), material_cost numeric(12,2) not null default 0, scrap_cost numeric(12,2) not null default 0);
 create table if not exists returns(id text primary key, order_id text references sales_orders, item_id text references items, location_id text references locations, qty int not null, reason text not null, disposition text not null, refund numeric(12,2) not null, created_at timestamptz not null default now());
 create table if not exists transfers(id text primary key, item_id text references items, from_location text references locations, to_location text references locations, qty int not null, status text not null default 'In Transit', created_at timestamptz not null default now(), received_at timestamptz);
 create table if not exists settings(key text primary key, value numeric not null);
@@ -120,3 +120,6 @@ begin
 end $$;
 
 alter table suppliers add column if not exists active boolean not null default true;
+
+alter table production_orders add column if not exists material_cost numeric(12,2) not null default 0;
+alter table production_orders add column if not exists scrap_cost numeric(12,2) not null default 0;
