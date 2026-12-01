@@ -311,3 +311,40 @@ begin
  insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Sales order created','sales_order',v_id);
  return v_id;
 end $$;
+
+-- Indexes for high-frequency inventory, reservation, PO receipt, and activity queries.
+create index if not exists idx_inventory_location_item on inventory(location_id,item_id);
+create index if not exists idx_sales_orders_status_location on sales_orders(status,location_id,created_at desc);
+create index if not exists idx_sales_lines_order_id on sales_lines(order_id);
+create index if not exists idx_sales_lines_item_order on sales_lines(item_id,order_id);
+create index if not exists idx_purchase_orders_status_location on purchase_orders(status,location_id);
+create index if not exists idx_purchase_lines_po_item on purchase_lines(po_id,item_id);
+create index if not exists idx_inventory_events_created_at on inventory_events(created_at desc);
+create index if not exists idx_audit_log_entity_created_at on audit_log(entity,entity_id,created_at desc);
+
+-- Create a multi-line PO in one request so every user sees its header and lines together.
+create or replace function ikon_create_purchase_order(p_order jsonb,p_lines jsonb) returns text
+language plpgsql security definer set search_path=public as $$
+declare v_id text:=coalesce(nullif(p_order->>'id',''),'PO-'||substr(gen_random_uuid()::text,1,8));v_supplier text:=p_order->>'supplier_id';v_location text:=p_order->>'location_id';v_line jsonb;v_total numeric:=0;v_qty int;v_unit numeric;
+begin
+ if auth.uid() is null or not ikon_is_staff() then raise exception 'Staff sign-in required'; end if;
+ if not exists(select 1 from suppliers where id=v_supplier and active) then raise exception 'Supplier is unavailable'; end if;
+ if not exists(select 1 from locations where id=v_location) then raise exception 'Unknown receiving location'; end if;
+ if jsonb_typeof(p_lines)<>'array' or jsonb_array_length(p_lines)=0 then raise exception 'Add at least one PO item'; end if;
+ for v_line in select value from jsonb_array_elements(p_lines) loop
+  v_qty:=coalesce((v_line->>'qty_ordered')::int,0);
+  if v_qty<1 then raise exception 'PO quantities must be positive'; end if;
+  select cost into v_unit from items where id=v_line->>'item_id';
+  if not found then raise exception 'PO item not found'; end if;
+  v_total:=v_total+v_unit*v_qty;
+ end loop;
+ insert into purchase_orders(id,supplier_id,location_id,status,ordered_at,expected_at,payment_due,paid,total)
+ values(v_id,v_supplier,v_location,'Order Sent',coalesce((p_order->>'ordered_at')::timestamptz,now()),(p_order->>'expected_at')::timestamptz::date,(p_order->>'payment_due')::timestamptz::date,0,v_total);
+ for v_line in select value from jsonb_array_elements(p_lines) loop
+  select cost into v_unit from items where id=v_line->>'item_id';
+  insert into purchase_lines(id,po_id,item_id,qty_ordered,qty_received,unit_cost)
+  values(coalesce(nullif(v_line->>'id','')::uuid,gen_random_uuid()),v_id,v_line->>'item_id',(v_line->>'qty_ordered')::int,0,v_unit);
+ end loop;
+ insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Purchase order created','purchase_order',v_id);
+ return v_id;
+end $$;
