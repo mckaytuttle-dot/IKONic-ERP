@@ -299,3 +299,26 @@ html,body{max-width:100%;overflow-x:hidden}
 .panelhead:has(.compact-toolbar){align-items:flex-start;flex-wrap:wrap}
 .panelhead:has(.compact-toolbar) .compact-toolbar{margin-left:auto}
 @media(max-width:680px){.order-line{display:grid;grid-template-columns:1fr 92px auto;gap:7px}.order-line .remove-order-line{margin-bottom:5px;padding:7px}.compact-toolbar{width:100%}.compact-toolbar .search{min-width:0;width:100%}.panelhead:has(.compact-toolbar) .compact-toolbar{margin-left:0}}
+
+/* Searchable popup fields, quantity visibility, and customer pickup cart. */
+.popup-select-search{width:100%;margin:0 0 7px;min-height:38px}
+.popup-stock-hint{display:block;margin:5px 0 0;line-height:1.45}
+.store-cart-toggle{white-space:nowrap}
+.store-cart-toggle span{display:inline-grid;min-width:21px;height:21px;place-items:center;margin-left:4px;border-radius:99px;background:#10243a;color:#fff;font-size:11px}
+.store-cart-panel{margin:28px 0 0;padding:22px;border:1px solid #dfe5e8;border-radius:18px;background:#fff;box-shadow:0 16px 44px rgba(16,36,58,.12);scroll-margin-top:18px}
+.store-cart-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:15px}
+.store-cart-heading h2{margin:3px 0 0}
+.store-cart-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;padding:13px 0;border-top:1px solid #e8ecef}
+.store-cart-row>div:first-child{display:grid;gap:4px;min-width:0}
+.store-cart-row small{color:#687783;font-size:12px}
+.store-cart-qty{display:flex;align-items:center;gap:6px}
+.store-cart-qty>button:not(.btn){width:34px;height:34px;border:1px solid #d8e0e4;border-radius:9px;background:#f6f8f9;color:#10243a;font-size:18px}
+.store-cart-qty input{width:76px;min-height:36px;text-align:center}
+.store-cart-checkout{max-width:720px;margin:18px 0 0 auto;padding-top:16px;border-top:1px solid #e8ecef}
+.store-cart-checkout .formrow{grid-template-columns:repeat(2,minmax(0,1fr))}
+.store-cart-checkout .field{margin-bottom:10px}
+.store-cart-checkout input,.store-cart-checkout select{width:100%;min-height:42px}
+.store-cart-total{display:flex;justify-content:space-between;align-items:center;margin:12px 0;font-size:15px}
+.store-cart-total b{font-size:20px}
+#pickupCheckout{width:100%;justify-content:center;min-height:46px}
+@media(max-width:620px){.store-cart-panel{padding:16px}.store-cart-row{grid-template-columns:1fr;gap:10px}.store-cart-qty{justify-content:flex-start}.store-cart-checkout .formrow{grid-template-columns:1fr}.store-cart-toggle{padding:8px 10px;font-size:12px}}

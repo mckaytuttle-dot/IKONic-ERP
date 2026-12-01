@@ -177,7 +177,7 @@ end $$;
 -- A partial PO receipt updates its lines, stock, item cost, and audit entry atomically.
 create or replace function ikon_receive_purchase_order(p_po_id text,p_location_id text,p_quantities jsonb) returns text
 language plpgsql security definer set search_path=public as $$
-declare v_po purchase_orders%rowtype; v_req jsonb; v_item_id text; v_qty int; v_remaining int; v_unit numeric; v_old_qty int; v_old_avg numeric; v_total_qty int; v_new_avg numeric; v_all_received boolean; v_left int; v_take int; v_line record;
+declare v_po purchase_orders%rowtype; v_req jsonb; v_item_id text; v_qty int; v_remaining int; v_unit numeric; v_old_qty int; v_old_avg numeric; v_total_qty int; v_new_avg numeric; v_all_received boolean; v_left int; v_take int; v_line record; v_reason text;
 begin
  if auth.uid() is null or not ikon_is_staff() then raise exception 'Staff sign-in required'; end if;
  select * into v_po from purchase_orders where id=p_po_id for update;
@@ -185,7 +185,7 @@ begin
  if v_po.status in ('Closed','Received') then raise exception 'Purchase order is already complete'; end if;
  if not exists(select 1 from locations where id=p_location_id) then raise exception 'Unknown receiving location'; end if;
  for v_req in select value from jsonb_array_elements(p_quantities) loop
-  v_item_id:=v_req->>'item_id';v_qty:=coalesce((v_req->>'qty')::int,0);
+  v_item_id:=v_req->>'item_id';v_qty:=coalesce((v_req->>'qty')::int,0);v_reason:=coalesce(nullif(v_req->>'reason_code',''),'RC01 — Purchase order receipt');
   if v_qty<0 then raise exception 'Received quantities cannot be negative'; end if;
   if v_qty=0 then continue; end if;
   perform 1 from purchase_lines where po_id=p_po_id and item_id=v_item_id for update;
@@ -199,7 +199,7 @@ begin
   insert into inventory(item_id,location_id,qty,avg_cost) values(v_item_id,p_location_id,v_qty,v_unit) on conflict(item_id,location_id) do update set qty=inventory.qty+excluded.qty,avg_cost=case when inventory.qty+excluded.qty>0 then ((inventory.qty*inventory.avg_cost)+(excluded.qty*excluded.avg_cost))/(inventory.qty+excluded.qty) else excluded.avg_cost end;
   v_left:=v_qty;for v_line in select id,qty_ordered,qty_received from purchase_lines where po_id=p_po_id and item_id=v_item_id order by id for update loop v_take:=least(v_left,v_line.qty_ordered-v_line.qty_received);if v_take>0 then update purchase_lines set qty_received=qty_received+v_take where id=v_line.id;v_left:=v_left-v_take;end if;exit when v_left=0;end loop;
   update items set cost=round(v_new_avg,2) where id=v_item_id;
-  insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_item_id,p_location_id,v_qty,'Purchase order receipt','purchase_order',p_po_id,auth.uid());
+  insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_item_id,p_location_id,v_qty,v_reason,'purchase_order',p_po_id,auth.uid());
  end loop;
  select bool_and(qty_received>=qty_ordered) into v_all_received from purchase_lines where po_id=p_po_id;
  update purchase_orders set status=case when v_all_received then 'Received' else 'Order Sent' end,received_at=now() where id=p_po_id;
@@ -394,3 +394,30 @@ begin
  insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Order fulfilled','sales_order',p_order_id);
  return p_order_id;
 end $$;
+
+
+create or replace function ikon_place_pickup_cart(p_customer jsonb,p_lines jsonb,p_location_id text) returns text
+language plpgsql security definer set search_path=public as $$
+declare v_id text:='PU-'||substr(gen_random_uuid()::text,1,8);v_customer text;v_name text;v_email text;v_line jsonb;v_sub numeric:=0;v_cogs numeric:=0;v_tax_rate numeric;v_tax numeric;
+begin
+ if auth.uid() is null then raise exception 'Customer sign-in required'; end if;
+ if not exists(select 1 from locations where id=p_location_id) then raise exception 'Unknown pickup location'; end if;
+ v_name:=nullif(trim(p_customer->>'name'),'');v_email:=nullif(lower(trim(p_customer->>'email')),'');
+ if v_name is null then raise exception 'Customer name is required'; end if;
+ if p_lines is null or jsonb_typeof(p_lines)<>'array' or jsonb_array_length(p_lines)=0 then raise exception 'Add at least one item'; end if;
+ if exists(select 1 from jsonb_array_elements(p_lines) x where coalesce((x.value->>'qty')::int,0)<1 or (x.value->>'qty')::int>5000 or not exists(select 1 from items i where i.id=x.value->>'item_id' and i.price>0)) then raise exception 'Each pickup item must be sellable and between 1 and 5,000 units'; end if;
+ if exists(select 1 from jsonb_array_elements(p_lines) x group by x.value->>'item_id' having sum((x.value->>'qty')::int)>5000) then raise exception 'A single pickup item cannot exceed 5,000 units'; end if;
+ if v_email is not null then select id into v_customer from customers where lower(email)=v_email limit 1; end if;
+ v_customer:=coalesce(v_customer,auth.uid()::text);
+ insert into customers(id,name,email) values(v_customer,v_name,v_email) on conflict(id) do update set name=excluded.name,email=coalesce(excluded.email,customers.email);
+ select coalesce(sum(i.price*(x.value->>'qty')::int),0),coalesce(sum(i.cost*(x.value->>'qty')::int),0) into v_sub,v_cogs from jsonb_array_elements(p_lines) x join items i on i.id=x.value->>'item_id' and i.price>0;
+ select coalesce(value,.075) into v_tax_rate from settings where key='tax_rate';v_tax:=round(v_sub*coalesce(v_tax_rate,.075),2);
+ insert into sales_orders(id,customer_id,location_id,status,channel,subtotal,tax,total,cogs) values(v_id,v_customer,p_location_id,'Order Placed','Pickup',v_sub,v_tax,v_sub+v_tax,v_cogs);
+ for v_line in select value from jsonb_array_elements(p_lines) loop
+  insert into sales_lines(order_id,item_id,qty,unit_price,unit_cost) select v_id,i.id,(v_line->>'qty')::int,i.price,i.cost from items i where i.id=v_line->>'item_id' and i.price>0;
+ end loop;
+ insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Pickup cart checked out','sales_order',v_id);
+ return v_id;
+end $$;
+revoke all on function ikon_place_pickup_cart(jsonb,jsonb,text) from public;
+grant execute on function ikon_place_pickup_cart(jsonb,jsonb,text) to authenticated;
