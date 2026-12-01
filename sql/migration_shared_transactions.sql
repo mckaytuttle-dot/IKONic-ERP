@@ -147,7 +147,7 @@ end $$;
 -- A partial PO receipt updates its lines, stock, item cost, and audit entry atomically.
 create or replace function ikon_receive_purchase_order(p_po_id text,p_location_id text,p_quantities jsonb) returns text
 language plpgsql security definer set search_path=public as $$
-declare v_po purchase_orders%rowtype; v_req jsonb; v_item_id text; v_qty int; v_remaining int; v_unit numeric; v_old_qty int; v_old_avg numeric; v_total_qty int; v_new_avg numeric; v_all_received boolean; v_left int; v_take int; v_line record;
+declare v_po purchase_orders%rowtype; v_req jsonb; v_item_id text; v_qty int; v_remaining int; v_unit numeric; v_old_qty int; v_old_avg numeric; v_total_qty int; v_new_avg numeric; v_all_received boolean; v_left int; v_take int; v_line record; v_reason text;
 begin
  if auth.uid() is null or not ikon_is_staff() then raise exception 'Staff sign-in required'; end if;
  select * into v_po from purchase_orders where id=p_po_id for update;
@@ -155,7 +155,7 @@ begin
  if v_po.status in ('Closed','Received') then raise exception 'Purchase order is already complete'; end if;
  if not exists(select 1 from locations where id=p_location_id) then raise exception 'Unknown receiving location'; end if;
  for v_req in select value from jsonb_array_elements(p_quantities) loop
-  v_item_id:=v_req->>'item_id';v_qty:=coalesce((v_req->>'qty')::int,0);
+  v_item_id:=v_req->>'item_id';v_qty:=coalesce((v_req->>'qty')::int,0);v_reason:=coalesce(nullif(trim(v_req->>'reason'),''),'Supplier receipt');
   if v_qty<0 then raise exception 'Received quantities cannot be negative'; end if;
   if v_qty=0 then continue; end if;
   perform 1 from purchase_lines where po_id=p_po_id and item_id=v_item_id for update;
@@ -169,7 +169,7 @@ begin
   insert into inventory(item_id,location_id,qty,avg_cost) values(v_item_id,p_location_id,v_qty,v_unit) on conflict(item_id,location_id) do update set qty=inventory.qty+excluded.qty,avg_cost=case when inventory.qty+excluded.qty>0 then ((inventory.qty*inventory.avg_cost)+(excluded.qty*excluded.avg_cost))/(inventory.qty+excluded.qty) else excluded.avg_cost end;
   v_left:=v_qty;for v_line in select id,qty_ordered,qty_received from purchase_lines where po_id=p_po_id and item_id=v_item_id order by id for update loop v_take:=least(v_left,v_line.qty_ordered-v_line.qty_received);if v_take>0 then update purchase_lines set qty_received=qty_received+v_take where id=v_line.id;v_left:=v_left-v_take;end if;exit when v_left=0;end loop;
   update items set cost=round(v_new_avg,2) where id=v_item_id;
-  insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_item_id,p_location_id,v_qty,'Purchase order receipt','purchase_order',p_po_id,auth.uid());
+  insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_item_id,p_location_id,v_qty,v_reason,'purchase_order',p_po_id,auth.uid());
  end loop;
  select bool_and(qty_received>=qty_ordered) into v_all_received from purchase_lines where po_id=p_po_id;
  update purchase_orders set status=case when v_all_received then 'Received' else 'Order Sent' end,received_at=now() where id=p_po_id;
