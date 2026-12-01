@@ -219,8 +219,8 @@ html,body{max-width:100%;overflow-x:hidden}
 .store-product-image img{object-fit:contain;padding:8px}
 @media(max-width:560px){.store-product-image{min-height:0!important}.store-product-card{grid-template-columns:minmax(118px,.9fr) minmax(0,1fr)}}
 /* Keep a restrained mountain landscape in the staff shell without changing its icons. */
-.sidebar{background-color:var(--navy);background-image:linear-gradient(180deg,rgba(16,36,58,.98) 0%,rgba(16,36,58,.96) 66%,rgba(16,36,58,.79) 100%),url('/assets/storefront/mountain-hero.jpg');background-size:cover;background-position:center bottom}
-.overview-home .hero{background-image:linear-gradient(105deg,rgba(16,36,58,.94),rgba(23,54,81,.72)),url('/assets/storefront/mountain-hero.jpg');background-size:cover;background-position:center 52%}
+.sidebar{background-color:var(--navy);background-image:linear-gradient(180deg,rgba(16,36,58,.98) 0%,rgba(16,36,58,.96) 66%,rgba(16,36,58,.79) 100%),url('./assets/storefront/mountain-hero.jpg');background-size:cover;background-position:center bottom}
+.overview-home .hero{background-image:linear-gradient(105deg,rgba(16,36,58,.94),rgba(23,54,81,.72)),url('./assets/storefront/mountain-hero.jpg');background-size:cover;background-position:center 52%}
 @media(max-width:1100px){.store-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:800px){
  .store-header-inner,.store-hero-content,.store-shop,.store-erp-note,.store-footer{width:calc(100% - 32px)}
@@ -299,10 +299,3 @@ html,body{max-width:100%;overflow-x:hidden}
 .panelhead:has(.compact-toolbar){align-items:flex-start;flex-wrap:wrap}
 .panelhead:has(.compact-toolbar) .compact-toolbar{margin-left:auto}
 @media(max-width:680px){.order-line{display:grid;grid-template-columns:1fr 92px auto;gap:7px}.order-line .remove-order-line{margin-bottom:5px;padding:7px}.compact-toolbar{width:100%}.compact-toolbar .search{min-width:0;width:100%}.panelhead:has(.compact-toolbar) .compact-toolbar{margin-left:0}}
-
-/* Search, stock visibility, and pickup cart controls inside mobile-friendly dialogs. */
-.modal-search-field{margin:10px 0 8px}.modal-search-input{width:100%}.modal-stock-note{display:block;margin-top:6px;font-size:12px}
-.store-cart{max-width:1280px;margin:28px auto 56px;padding:clamp(18px,4vw,36px);border:1px solid rgba(16,36,58,.12);border-radius:20px;background:#f4f6f5;color:#10243a}.store-cart .store-section-head{margin-bottom:16px}.store-cart-line{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid rgba(16,36,58,.12)}.store-cart-line small{display:block;margin-top:4px;color:#61707b}.store-cart-qty{display:flex;align-items:center;gap:10px}.store-cart-qty button{width:36px;height:36px;border:1px solid rgba(16,36,58,.2);border-radius:50%;background:white;color:#10243a;font-size:18px}.store-cart-empty{padding:18px 0;color:#61707b}.store-checkout-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0}.store-checkout-fields label{display:grid;gap:6px;font-weight:600}.store-checkout-fields input{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(16,36,58,.2);border-radius:10px;background:#fff;color:#10243a}.store-cart-total{display:flex;justify-content:space-between;gap:16px;padding:7px 0}.store-cart-total.grand{margin-top:4px;padding-top:12px;border-top:1px solid rgba(16,36,58,.2);font-size:1.12rem;font-weight:700}.store-cart #pickup-checkout{width:100%;justify-content:center;margin-top:16px}.store-cart #pickup-checkout:disabled{opacity:.55;cursor:not-allowed}.store-cart #pickup-checkout-note{margin-top:10px;font-size:12px}
-@media(max-width:640px){.store-cart-line{grid-template-columns:minmax(0,1fr) auto;gap:8px}.store-cart-line>[data-pickup-remove]{grid-column:2;justify-self:end}.store-checkout-fields{grid-template-columns:1fr}.store-actions{gap:6px}.store-track{font-size:12px}}
-.store-actions a.store-track{text-decoration:none;display:inline-flex;align-items:center;gap:5px}
-.cart-qty-input{width:72px;min-height:38px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;text-align:center;background:#fff;color:var(--navy)}

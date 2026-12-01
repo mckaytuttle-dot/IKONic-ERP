@@ -3,16 +3,6 @@ alter table suppliers add column if not exists active boolean not null default t
 alter table production_orders add column if not exists material_cost numeric(12,2) not null default 0;
 alter table production_orders add column if not exists scrap_cost numeric(12,2) not null default 0;
 
--- Query indexes used by live inventory, reservations, PO receipts, and activity.
-create index if not exists idx_inventory_location_item on inventory(location_id,item_id);
-create index if not exists idx_sales_orders_status_location on sales_orders(status,location_id,created_at desc);
-create index if not exists idx_sales_lines_order_id on sales_lines(order_id);
-create index if not exists idx_sales_lines_item_order on sales_lines(item_id,order_id);
-create index if not exists idx_purchase_orders_status_location on purchase_orders(status,location_id);
-create index if not exists idx_purchase_lines_po_item on purchase_lines(po_id,item_id);
-create index if not exists idx_inventory_events_created_at on inventory_events(created_at desc);
-create index if not exists idx_audit_log_entity_created_at on audit_log(entity,entity_id,created_at desc);
-
 -- POS commits the order and all stock movements in one transaction.
 create or replace function ikon_commit_sale(p_order jsonb,p_lines jsonb) returns text language plpgsql security definer set search_path=public as $$
 declare
@@ -57,32 +47,6 @@ begin
  return v_id;
 end $$;
 
--- Customers reserve pickup stock; fulfillment is recorded by staff later.
-create or replace function ikon_place_pickup(p_item_id text,p_qty int,p_location_id text) returns text language plpgsql security definer set search_path=public as $$
-declare v_item items%rowtype; v_id text:='PU-'||substr(gen_random_uuid()::text,1,8); v_customer text; v_tax numeric; v_stock int;
-begin
- if auth.uid() is null then raise exception 'Customer sign-in required'; end if;
- if p_qty<1 then raise exception 'Quantity must be positive'; end if;
- select * into v_item from items where id=p_item_id and price>0;
- if not found then raise exception 'Item is unavailable'; end if;
- if not exists(select 1 from locations where id=p_location_id) then raise exception 'Unknown pickup location'; end if;
- select qty into v_stock from inventory where item_id=p_item_id and location_id=p_location_id for update;
- if coalesce(v_stock,0)<p_qty then raise exception 'Insufficient pickup stock; ask staff to place a backorder'; end if;
- select id into v_customer from customers where lower(email)=lower(auth.jwt()->>'email') limit 1;
- if v_customer is null then
-  v_customer:=auth.uid()::text;
-  insert into customers(id,name,email) values(v_customer,coalesce(auth.jwt()->>'email','IKONic customer'),auth.jwt()->>'email') on conflict(id) do nothing;
- end if;
- select coalesce(value,.075) into v_tax from settings where key='tax_rate';
- insert into sales_orders(id,customer_id,location_id,status,channel,subtotal,tax,total,cogs) values(v_id,v_customer,p_location_id,'Order Placed','Pickup',v_item.price*p_qty,round(v_item.price*p_qty*coalesce(v_tax,.075),2),round(v_item.price*p_qty*(1+coalesce(v_tax,.075)),2),v_item.cost*p_qty);
- insert into sales_lines(order_id,item_id,qty,unit_price,unit_cost) values(v_id,v_item.id,p_qty,v_item.price,v_item.cost);
- return v_id;
-end $$;
-
-alter table suppliers add column if not exists active boolean not null default true;
-
-alter table production_orders add column if not exists material_cost numeric(12,2) not null default 0;
-alter table production_orders add column if not exists scrap_cost numeric(12,2) not null default 0;
 
 -- Transactional order lifecycle updates keep shared inventory and order status together.
 create or replace function ikon_fulfill_order(p_order_id text) returns text
@@ -147,7 +111,7 @@ end $$;
 -- A partial PO receipt updates its lines, stock, item cost, and audit entry atomically.
 create or replace function ikon_receive_purchase_order(p_po_id text,p_location_id text,p_quantities jsonb) returns text
 language plpgsql security definer set search_path=public as $$
-declare v_po purchase_orders%rowtype; v_req jsonb; v_item_id text; v_qty int; v_remaining int; v_unit numeric; v_old_qty int; v_old_avg numeric; v_total_qty int; v_new_avg numeric; v_all_received boolean; v_left int; v_take int; v_line record; v_reason text;
+declare v_po purchase_orders%rowtype; v_req jsonb; v_item_id text; v_qty int; v_remaining int; v_unit numeric; v_old_qty int; v_old_avg numeric; v_total_qty int; v_new_avg numeric; v_all_received boolean; v_left int; v_take int; v_line record;
 begin
  if auth.uid() is null or not ikon_is_staff() then raise exception 'Staff sign-in required'; end if;
  select * into v_po from purchase_orders where id=p_po_id for update;
@@ -155,7 +119,7 @@ begin
  if v_po.status in ('Closed','Received') then raise exception 'Purchase order is already complete'; end if;
  if not exists(select 1 from locations where id=p_location_id) then raise exception 'Unknown receiving location'; end if;
  for v_req in select value from jsonb_array_elements(p_quantities) loop
-  v_item_id:=v_req->>'item_id';v_qty:=coalesce((v_req->>'qty')::int,0);v_reason:=coalesce(nullif(trim(v_req->>'reason'),''),'Supplier receipt');
+  v_item_id:=v_req->>'item_id';v_qty:=coalesce((v_req->>'qty')::int,0);
   if v_qty<0 then raise exception 'Received quantities cannot be negative'; end if;
   if v_qty=0 then continue; end if;
   perform 1 from purchase_lines where po_id=p_po_id and item_id=v_item_id for update;
@@ -169,7 +133,7 @@ begin
   insert into inventory(item_id,location_id,qty,avg_cost) values(v_item_id,p_location_id,v_qty,v_unit) on conflict(item_id,location_id) do update set qty=inventory.qty+excluded.qty,avg_cost=case when inventory.qty+excluded.qty>0 then ((inventory.qty*inventory.avg_cost)+(excluded.qty*excluded.avg_cost))/(inventory.qty+excluded.qty) else excluded.avg_cost end;
   v_left:=v_qty;for v_line in select id,qty_ordered,qty_received from purchase_lines where po_id=p_po_id and item_id=v_item_id order by id for update loop v_take:=least(v_left,v_line.qty_ordered-v_line.qty_received);if v_take>0 then update purchase_lines set qty_received=qty_received+v_take where id=v_line.id;v_left:=v_left-v_take;end if;exit when v_left=0;end loop;
   update items set cost=round(v_new_avg,2) where id=v_item_id;
-  insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_item_id,p_location_id,v_qty,v_reason,'purchase_order',p_po_id,auth.uid());
+  insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_item_id,p_location_id,v_qty,'Purchase order receipt','purchase_order',p_po_id,auth.uid());
  end loop;
  select bool_and(qty_received>=qty_ordered) into v_all_received from purchase_lines where po_id=p_po_id;
  update purchase_orders set status=case when v_all_received then 'Received' else 'Order Sent' end,received_at=now() where id=p_po_id;
@@ -267,42 +231,5 @@ begin
   insert into sales_lines(order_id,item_id,qty,unit_price,unit_cost) select v_id,i.id,(v_line->>'qty')::int,i.price,i.cost from items i where i.id=v_line->>'item_id';
  end loop;
  insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Sales order created','sales_order',v_id);
- return v_id;
-end $$;
-
--- Indexes for high-frequency inventory, reservation, PO receipt, and activity queries.
-create index if not exists idx_inventory_location_item on inventory(location_id,item_id);
-create index if not exists idx_sales_orders_status_location on sales_orders(status,location_id,created_at desc);
-create index if not exists idx_sales_lines_order_id on sales_lines(order_id);
-create index if not exists idx_sales_lines_item_order on sales_lines(item_id,order_id);
-create index if not exists idx_purchase_orders_status_location on purchase_orders(status,location_id);
-create index if not exists idx_purchase_lines_po_item on purchase_lines(po_id,item_id);
-create index if not exists idx_inventory_events_created_at on inventory_events(created_at desc);
-create index if not exists idx_audit_log_entity_created_at on audit_log(entity,entity_id,created_at desc);
-
--- Create a multi-line PO in one request so every user sees its header and lines together.
-create or replace function ikon_create_purchase_order(p_order jsonb,p_lines jsonb) returns text
-language plpgsql security definer set search_path=public as $$
-declare v_id text:=coalesce(nullif(p_order->>'id',''),'PO-'||substr(gen_random_uuid()::text,1,8));v_supplier text:=p_order->>'supplier_id';v_location text:=p_order->>'location_id';v_line jsonb;v_total numeric:=0;v_qty int;v_unit numeric;
-begin
- if auth.uid() is null or not ikon_is_staff() then raise exception 'Staff sign-in required'; end if;
- if not exists(select 1 from suppliers where id=v_supplier and active) then raise exception 'Supplier is unavailable'; end if;
- if not exists(select 1 from locations where id=v_location) then raise exception 'Unknown receiving location'; end if;
- if jsonb_typeof(p_lines)<>'array' or jsonb_array_length(p_lines)=0 then raise exception 'Add at least one PO item'; end if;
- for v_line in select value from jsonb_array_elements(p_lines) loop
-  v_qty:=coalesce((v_line->>'qty_ordered')::int,0);
-  if v_qty<1 then raise exception 'PO quantities must be positive'; end if;
-  select cost into v_unit from items where id=v_line->>'item_id';
-  if not found then raise exception 'PO item not found'; end if;
-  v_total:=v_total+v_unit*v_qty;
- end loop;
- insert into purchase_orders(id,supplier_id,location_id,status,ordered_at,expected_at,payment_due,paid,total)
- values(v_id,v_supplier,v_location,'Order Sent',coalesce((p_order->>'ordered_at')::timestamptz,now()),(p_order->>'expected_at')::timestamptz::date,(p_order->>'payment_due')::timestamptz::date,0,v_total);
- for v_line in select value from jsonb_array_elements(p_lines) loop
-  select cost into v_unit from items where id=v_line->>'item_id';
-  insert into purchase_lines(id,po_id,item_id,qty_ordered,qty_received,unit_cost)
-  values(coalesce(nullif(v_line->>'id','')::uuid,gen_random_uuid()),v_id,v_line->>'item_id',(v_line->>'qty_ordered')::int,0,v_unit);
- end loop;
- insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Purchase order created','purchase_order',v_id);
  return v_id;
 end $$;
