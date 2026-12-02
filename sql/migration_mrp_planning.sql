@@ -46,3 +46,7 @@ begin
  insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Order fulfilled','sales_order',p_order_id);
  return p_order_id;
 end $$;
+
+
+-- Refresh PostgREST's schema cache so the new sales-order fields are visible immediately.
+notify pgrst, 'reload schema';
