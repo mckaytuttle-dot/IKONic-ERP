@@ -1,3 +1,6 @@
+alter table public.sales_orders add column if not exists required_ship_date date;
+alter table public.sales_orders add column if not exists fulfillment_shortage int not null default 0;
+
 -- Run once in the Supabase SQL Editor to allow negative stock and cap each product at 5,000 units.
 -- POS, sales orders, pickup, and fulfillment all use these transaction rules.
 
@@ -76,7 +79,7 @@ begin
  select coalesce(sum(i.price*(x.value->>'qty')::int),0),coalesce(sum(i.cost*(x.value->>'qty')::int),0) into v_sub,v_cogs from jsonb_array_elements(p_lines) x join items i on i.id=x.value->>'item_id' and i.price>0;
  if v_sub<=0 then raise exception 'Add at least one sellable item'; end if;
  select coalesce(value,.075) into v_tax_rate from settings where key='tax_rate';v_tax:=round(v_sub*coalesce(v_tax_rate,.075),2);
- insert into sales_orders(id,customer_id,location_id,status,channel,subtotal,tax,total,cogs) values(v_id,v_customer,v_loc,'Order Placed','Pickup',v_sub,v_tax,v_sub+v_tax,v_cogs);
+ insert into sales_orders(id,customer_id,location_id,status,channel,subtotal,tax,total,cogs,required_ship_date) values(v_id,v_customer,v_loc,'Order Placed','Pickup',v_sub,v_tax,v_sub+v_tax,v_cogs,nullif(p_order->>'required_ship_date','')::date);
  for v_line in select value from jsonb_array_elements(p_lines) loop
   insert into sales_lines(order_id,item_id,qty,unit_price,unit_cost) select v_id,i.id,(v_line->>'qty')::int,i.price,i.cost from items i where i.id=v_line->>'item_id';
  end loop;
@@ -86,7 +89,7 @@ end $$;
 
 create or replace function ikon_fulfill_order(p_order_id text) returns text
 language plpgsql security definer set search_path=public as $$
-declare v_order sales_orders%rowtype; v_need record;
+declare v_order sales_orders%rowtype; v_need record; v_onhand int; v_shortage int:=0;
 begin
  if auth.uid() is null or not ikon_is_staff() then raise exception 'Staff sign-in required'; end if;
  select * into v_order from sales_orders where id=p_order_id for update;
@@ -98,10 +101,12 @@ begin
   perform 1 from inventory where item_id=v_need.item_id and location_id=v_order.location_id for update;
  end loop;
  for v_need in select item_id,sum(qty)::int qty from (select l.item_id,l.qty from sales_lines l where l.order_id=p_order_id union all select b.component_id,(b.qty_per*l.qty)::int from sales_lines l join bom b on b.parent_id=l.item_id join items parent on parent.id=l.item_id and parent.is_parent where l.order_id=p_order_id) requirements group by item_id order by item_id loop
+  select qty into v_onhand from inventory where item_id=v_need.item_id and location_id=v_order.location_id;
+  v_shortage:=v_shortage+greatest(v_need.qty-coalesce(v_onhand,0),0);
   update inventory set qty=qty-v_need.qty where item_id=v_need.item_id and location_id=v_order.location_id;
   insert into inventory_events(item_id,location_id,qty_delta,reason,ref_type,ref_id,actor) values(v_need.item_id,v_order.location_id,-v_need.qty,'Sales order fulfillment','sales_order',p_order_id,auth.uid());
  end loop;
- update sales_orders set status='Fulfilled',closed_at=now() where id=p_order_id;
+ update sales_orders set status='Fulfilled',fulfillment_shortage=v_shortage,closed_at=now() where id=p_order_id;
  insert into audit_log(actor,action,entity,entity_id) values(auth.uid(),'Order fulfilled','sales_order',p_order_id);
  return p_order_id;
 end $$;

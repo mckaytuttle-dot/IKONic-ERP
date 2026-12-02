@@ -322,3 +322,4 @@ html,body{max-width:100%;overflow-x:hidden}
 .store-cart-total b{font-size:20px}
 #pickupCheckout{width:100%;justify-content:center;min-height:46px}
 @media(max-width:620px){.store-cart-panel{padding:16px}.store-cart-row{grid-template-columns:1fr;gap:10px}.store-cart-qty{justify-content:flex-start}.store-cart-checkout .formrow{grid-template-columns:1fr}.store-cart-toggle{padding:8px 10px;font-size:12px}}
+.stock-short-flag{margin-top:4px;color:#9a5b00;font-size:10px;font-weight:700}.stock-warning-copy{padding:11px 13px;border-left:3px solid #d99b31;border-radius:4px;background:#fff8e8;color:#614b23;font-size:12px;line-height:1.5}
